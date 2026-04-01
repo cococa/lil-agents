@@ -4,13 +4,5 @@
 <dict>
     <key>LSUIElement</key>
     <true/>
-    <key>SUFeedURL</key>
-    <string>https://lilagents.xyz/appcast.xml</string>
-    <key>SUPublicEDKey</key>
-    <string>8QOCrY3j4crgz4iR5lmxyv+rA5vnqK6Qtd1XheMllP8=</string>
-    <key>SUEnableAutomaticChecks</key>
-    <true/>
-    <key>SUAllowsAutomaticUpdates</key>
-    <true/>
 </dict>
 </plist>

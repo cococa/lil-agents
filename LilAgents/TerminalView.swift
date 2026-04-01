@@ -1,7 +1,7 @@
 import AppKit
 
 class PaddedTextFieldCell: NSTextFieldCell {
-    private let inset = NSSize(width: 8, height: 2)
+    var contentInset = NSSize(width: 8, height: 2)
     var fieldBackgroundColor: NSColor?
     var fieldCornerRadius: CGFloat = 4
 
@@ -21,7 +21,7 @@ class PaddedTextFieldCell: NSTextFieldCell {
 
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         let base = super.drawingRect(forBounds: rect)
-        return base.insetBy(dx: inset.width, dy: inset.height)
+        return base.insetBy(dx: contentInset.width, dy: contentInset.height)
     }
 
     private func configureEditor(_ textObj: NSText) {
@@ -38,18 +38,20 @@ class PaddedTextFieldCell: NSTextFieldCell {
 
     override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
         configureEditor(textObj)
-        super.edit(withFrame: rect.insetBy(dx: inset.width, dy: inset.height), in: controlView, editor: textObj, delegate: delegate, event: event)
+        super.edit(withFrame: rect.insetBy(dx: contentInset.width, dy: contentInset.height), in: controlView, editor: textObj, delegate: delegate, event: event)
     }
 
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
         configureEditor(textObj)
-        super.select(withFrame: rect.insetBy(dx: inset.width, dy: inset.height), in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+        super.select(withFrame: rect.insetBy(dx: contentInset.width, dy: contentInset.height), in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
     }
 }
 
 class TerminalView: NSView {
+    let transcriptPanel = NSView()
     let scrollView = NSScrollView()
     let textView = NSTextView()
+    let inputPanel = NSView()
     let inputField = NSTextField()
     var onSendMessage: ((String) -> Void)?
     var onClearRequested: (() -> Void)?
@@ -68,8 +70,12 @@ class TerminalView: NSView {
         setupViews()
     }
 
-    var characterColor: NSColor?
-    var themeOverride: PopoverTheme?
+    var characterColor: NSColor? {
+        didSet { applyTheme() }
+    }
+    var themeOverride: PopoverTheme? {
+        didSet { applyTheme() }
+    }
     var theme: PopoverTheme {
         var t = themeOverride ?? PopoverTheme.current
         if let color = characterColor { t = t.withCharacterColor(color) }
@@ -83,11 +89,22 @@ class TerminalView: NSView {
         let t = theme
         let inputHeight: CGFloat = 30
         let padding: CGFloat = 10
+        let panelInset: CGFloat = 6
 
-        scrollView.frame = NSRect(
-            x: padding, y: inputHeight + padding + 6,
+        transcriptPanel.frame = NSRect(
+            x: padding,
+            y: inputHeight + padding + 6,
             width: frame.width - padding * 2,
             height: frame.height - inputHeight - padding - 10
+        )
+        transcriptPanel.autoresizingMask = [.width, .height]
+        transcriptPanel.wantsLayer = true
+        addSubview(transcriptPanel)
+
+        scrollView.frame = NSRect(
+            x: panelInset, y: panelInset,
+            width: transcriptPanel.frame.width - panelInset * 2,
+            height: transcriptPanel.frame.height - panelInset * 2
         )
         scrollView.autoresizingMask = [.width, .height]
         scrollView.hasVerticalScroller = true
@@ -101,8 +118,6 @@ class TerminalView: NSView {
         textView.isEditable = false
         textView.isSelectable = true
         textView.backgroundColor = .clear
-        textView.textColor = t.textPrimary
-        textView.font = t.font
         textView.isRichText = true
         textView.textContainerInset = NSSize(width: 2, height: 4)
         let defaultPara = NSMutableParagraphStyle()
@@ -118,11 +133,20 @@ class TerminalView: NSView {
         ]
 
         scrollView.documentView = textView
-        addSubview(scrollView)
+        transcriptPanel.addSubview(scrollView)
 
-        inputField.frame = NSRect(
+        inputPanel.frame = NSRect(
             x: padding, y: 6,
             width: frame.width - padding * 2,
+            height: inputHeight
+        )
+        inputPanel.autoresizingMask = [.width]
+        inputPanel.wantsLayer = true
+        addSubview(inputPanel)
+
+        inputField.frame = NSRect(
+            x: 0, y: 0,
+            width: inputPanel.frame.width,
             height: inputHeight
         )
         inputField.autoresizingMask = [.width]
@@ -130,20 +154,61 @@ class TerminalView: NSView {
         let paddedCell = PaddedTextFieldCell(textCell: "")
         paddedCell.isEditable = true
         paddedCell.isScrollable = true
-        paddedCell.font = t.font
-        paddedCell.textColor = t.textPrimary
         paddedCell.drawsBackground = false
         paddedCell.isBezeled = false
-        paddedCell.fieldBackgroundColor = nil
         paddedCell.fieldCornerRadius = 0
-        paddedCell.placeholderAttributedString = NSAttributedString(
-            string: AgentProvider.current.inputPlaceholder,
-            attributes: [.font: t.font, .foregroundColor: t.textDim]
-        )
         inputField.cell = paddedCell
         inputField.target = self
         inputField.action = #selector(inputSubmitted)
-        addSubview(inputField)
+        inputPanel.addSubview(inputField)
+
+        applyTheme()
+    }
+
+    private func applyTheme() {
+        guard scrollView.superview != nil else { return }
+
+        let t = theme
+        wantsLayer = true
+        layer?.backgroundColor = t.popoverBg.cgColor
+
+        transcriptPanel.layer?.backgroundColor = t.inputBg.withAlphaComponent(t.usesPixelChrome ? 0.35 : 0.14).cgColor
+        transcriptPanel.layer?.borderColor = (t.usesPixelChrome ? t.popoverBorder : t.separatorColor).cgColor
+        transcriptPanel.layer?.borderWidth = t.usesPixelChrome ? 2 : 1
+        transcriptPanel.layer?.cornerRadius = t.usesPixelChrome ? 0 : 8
+
+        inputPanel.layer?.backgroundColor = t.inputBg.cgColor
+        inputPanel.layer?.borderColor = (t.usesPixelChrome ? t.popoverBorder : t.separatorColor).cgColor
+        inputPanel.layer?.borderWidth = t.usesPixelChrome ? 2 : 1
+        inputPanel.layer?.cornerRadius = t.inputCornerRadius
+
+        textView.textColor = t.textPrimary
+        textView.font = t.font
+        textView.linkTextAttributes = [
+            .foregroundColor: t.accentColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue
+        ]
+
+        if let defaultPara = textView.defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle {
+            defaultPara.paragraphSpacing = t.usesPixelChrome ? 6 : 8
+            defaultPara.lineSpacing = t.usesPixelChrome ? 1 : 0
+            textView.defaultParagraphStyle = defaultPara
+        }
+
+        if let paddedCell = inputField.cell as? PaddedTextFieldCell {
+            paddedCell.font = t.font
+            paddedCell.textColor = t.textPrimary
+            paddedCell.fieldBackgroundColor = t.inputBg
+            paddedCell.fieldCornerRadius = t.inputCornerRadius
+            paddedCell.contentInset = t.usesPixelChrome ? NSSize(width: 6, height: 4) : NSSize(width: 8, height: 2)
+            paddedCell.placeholderAttributedString = NSAttributedString(
+                string: AgentProvider.current.inputPlaceholder,
+                attributes: [.font: t.font, .foregroundColor: t.textDim]
+            )
+        }
+
+        inputField.textColor = t.textPrimary
+        inputField.font = t.font
     }
 
     // MARK: - Input
@@ -350,7 +415,7 @@ class TerminalView: NSView {
             if line.hasPrefix("```") {
                 if inCodeBlock {
                     let codeText = codeLines.joined(separator: "\n")
-                    let codeFont = NSFont.monospacedSystemFont(ofSize: t.font.pointSize - 1, weight: .regular)
+                    let codeFont = t.usesPixelChrome ? t.font : NSFont.monospacedSystemFont(ofSize: t.font.pointSize - 1, weight: .regular)
                     result.append(NSAttributedString(string: codeText + "\n", attributes: [
                         .font: codeFont, .foregroundColor: t.textPrimary, .backgroundColor: t.inputBg
                     ]))
@@ -370,19 +435,20 @@ class TerminalView: NSView {
 
             if line.hasPrefix("### ") {
                 result.append(NSAttributedString(string: String(line.dropFirst(4)) + suffix, attributes: [
-                    .font: NSFont.systemFont(ofSize: t.font.pointSize, weight: .bold), .foregroundColor: t.accentColor
+                    .font: t.usesPixelChrome ? t.fontBold : NSFont.systemFont(ofSize: t.font.pointSize, weight: .bold), .foregroundColor: t.accentColor
                 ]))
             } else if line.hasPrefix("## ") {
                 result.append(NSAttributedString(string: String(line.dropFirst(3)) + suffix, attributes: [
-                    .font: NSFont.systemFont(ofSize: t.font.pointSize + 1, weight: .bold), .foregroundColor: t.accentColor
+                    .font: t.usesPixelChrome ? t.fontBold : NSFont.systemFont(ofSize: t.font.pointSize + 1, weight: .bold), .foregroundColor: t.accentColor
                 ]))
             } else if line.hasPrefix("# ") {
                 result.append(NSAttributedString(string: String(line.dropFirst(2)) + suffix, attributes: [
-                    .font: NSFont.systemFont(ofSize: t.font.pointSize + 2, weight: .bold), .foregroundColor: t.accentColor
+                    .font: t.usesPixelChrome ? t.fontBold : NSFont.systemFont(ofSize: t.font.pointSize + 2, weight: .bold), .foregroundColor: t.accentColor
                 ]))
             } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
                 let content = String(line.dropFirst(2))
-                result.append(NSAttributedString(string: "  \u{2022} ", attributes: [
+                let bullet = t.usesPixelChrome ? "  ■ " : "  \u{2022} "
+                result.append(NSAttributedString(string: bullet, attributes: [
                     .font: t.font, .foregroundColor: t.accentColor
                 ]))
                 result.append(renderInlineMarkdown(content + suffix, theme: t))
@@ -393,7 +459,7 @@ class TerminalView: NSView {
 
         if inCodeBlock && !codeLines.isEmpty {
             let codeText = codeLines.joined(separator: "\n")
-            let codeFont = NSFont.monospacedSystemFont(ofSize: t.font.pointSize - 1, weight: .regular)
+            let codeFont = t.usesPixelChrome ? t.font : NSFont.monospacedSystemFont(ofSize: t.font.pointSize - 1, weight: .regular)
             result.append(NSAttributedString(string: codeText + "\n", attributes: [
                 .font: codeFont, .foregroundColor: t.textPrimary, .backgroundColor: t.inputBg
             ]))
@@ -411,7 +477,7 @@ class TerminalView: NSView {
                 let afterTick = text.index(after: i)
                 if afterTick < text.endIndex, let closeIdx = text[afterTick...].firstIndex(of: "`") {
                     let code = String(text[afterTick..<closeIdx])
-                    let codeFont = NSFont.monospacedSystemFont(ofSize: t.font.pointSize - 0.5, weight: .regular)
+                    let codeFont = t.usesPixelChrome ? t.font : NSFont.monospacedSystemFont(ofSize: t.font.pointSize - 0.5, weight: .regular)
                     result.append(NSAttributedString(string: code, attributes: [
                         .font: codeFont, .foregroundColor: t.accentColor, .backgroundColor: t.inputBg
                     ]))

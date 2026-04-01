@@ -1,20 +1,49 @@
 import AVFoundation
 import AppKit
 
-class WalkerCharacter {
-    let videoName: String
-    var window: NSWindow!
-    var playerLayer: AVPlayerLayer!
-    var queuePlayer: AVQueuePlayer!
-    var looper: AVPlayerLooper!
+struct SpriteAnimation {
+    let runRightFrameNames: [String]
+    let runLeftFrameNames: [String]
+    let sitFrameNames: [String]
+    let sleepFrameNames: [String]
+    let canvasSize: CGSize
+    let displayHeight: CGFloat
+    let runFrameDuration: CFTimeInterval
+    let sitFrameDuration: CFTimeInterval
+    let sleepFrameDuration: CFTimeInterval
+    let sleepDelay: CFTimeInterval
+}
 
-    let videoWidth: CGFloat = 1080
-    let videoHeight: CGFloat = 1920
-    let displayHeight: CGFloat = 200
-    var displayWidth: CGFloat { displayHeight * (videoWidth / videoHeight) }
+enum CharacterRenderSource {
+    case video(name: String, canvasSize: CGSize, displayHeight: CGFloat)
+    case sprite(SpriteAnimation)
+}
+
+class WalkerCharacter {
+    let renderSource: CharacterRenderSource
+    var window: NSWindow!
+    var playerLayer: AVPlayerLayer?
+    var queuePlayer: AVQueuePlayer?
+    var looper: AVPlayerLooper?
+    var spriteLayer: CALayer?
+
+    let renderSize: CGSize
+    let displayHeight: CGFloat
+    var displayWidth: CGFloat { displayHeight * (renderSize.width / renderSize.height) }
+    private var spriteRunRightFrames: [CGImage] = []
+    private var spriteRunLeftFrames: [CGImage] = []
+    private var spriteSitFrames: [CGImage] = []
+    private var spriteSleepFrames: [CGImage] = []
+    private var spriteRunFrameDuration: CFTimeInterval = 0.12
+    private var spriteSitFrameDuration: CFTimeInterval = 0.3
+    private var spriteSleepFrameDuration: CFTimeInterval = 0.45
+    private var spriteSleepDelay: CFTimeInterval = 4.0
+    private var spriteClockStart: CFTimeInterval = CACurrentMediaTime()
+    private var runWarmupUntil: CFTimeInterval = 0
+    private var previousDirectionRight: Bool = true
 
     // Walk timing (per-character, from frame analysis)
-    let videoDuration: CFTimeInterval = 10.0
+    var walkDuration: CFTimeInterval = 10.0
     var accelStart: CFTimeInterval = 3.0
     var fullSpeedStart: CFTimeInterval = 3.75
     var decelStart: CFTimeInterval = 7.5
@@ -38,6 +67,7 @@ class WalkerCharacter {
     // Walk endpoints stored in pixels for consistent speed across screen switches
     var walkStartPixel: CGFloat = 0.0
     var walkEndPixel: CGFloat = 0.0
+    var pauseStartTime: CFTimeInterval = 0
 
     // Onboarding
     var isOnboarding = false
@@ -60,25 +90,73 @@ class WalkerCharacter {
     private var wasBubbleVisibleBeforeEnvironmentHide = false
 
     init(videoName: String) {
-        self.videoName = videoName
+        self.renderSource = .video(
+            name: videoName,
+            canvasSize: CGSize(width: 1080, height: 1920),
+            displayHeight: 200
+        )
+        self.renderSize = CGSize(width: 1080, height: 1920)
+        self.displayHeight = 200
+    }
+
+    init(sprite: SpriteAnimation) {
+        self.renderSource = .sprite(sprite)
+        self.renderSize = sprite.canvasSize
+        self.displayHeight = sprite.displayHeight
+        self.spriteRunFrameDuration = sprite.runFrameDuration
+        self.spriteSitFrameDuration = sprite.sitFrameDuration
+        self.spriteSleepFrameDuration = sprite.sleepFrameDuration
+        self.spriteSleepDelay = sprite.sleepDelay
+        self.walkDuration = 3.2
+        self.accelStart = 0.2
+        self.fullSpeedStart = 0.45
+        self.decelStart = 2.65
+        self.walkStop = 3.2
+        self.walkAmountRange = 0.3...0.55
     }
 
     // MARK: - Setup
 
     func setup() {
-        guard let videoURL = Bundle.main.url(forResource: videoName, withExtension: "mov") else {
-            print("Video \(videoName) not found")
-            return
+        let contentLayer: CALayer
+        switch renderSource {
+        case let .video(name, _, _):
+            guard let videoURL = Bundle.main.url(forResource: name, withExtension: "mov") else {
+                print("Video \(name) not found")
+                return
+            }
+
+            let asset = AVAsset(url: videoURL)
+            let queuePlayer = AVQueuePlayer()
+            self.queuePlayer = queuePlayer
+            looper = AVPlayerLooper(player: queuePlayer, templateItem: AVPlayerItem(asset: asset))
+
+            let playerLayer = AVPlayerLayer(player: queuePlayer)
+            self.playerLayer = playerLayer
+            playerLayer.videoGravity = .resizeAspect
+            playerLayer.backgroundColor = NSColor.clear.cgColor
+            playerLayer.frame = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
+            contentLayer = playerLayer
+
+        case let .sprite(sprite):
+            spriteRunRightFrames = loadSpriteFrames(named: sprite.runRightFrameNames)
+            spriteRunLeftFrames = loadSpriteFrames(named: sprite.runLeftFrameNames)
+            spriteSitFrames = loadSpriteFrames(named: sprite.sitFrameNames)
+            spriteSleepFrames = loadSpriteFrames(named: sprite.sleepFrameNames)
+            guard !spriteRunRightFrames.isEmpty, !spriteRunLeftFrames.isEmpty else {
+                print("Sprite frames not found")
+                return
+            }
+
+            let spriteLayer = CALayer()
+            self.spriteLayer = spriteLayer
+            spriteLayer.contentsGravity = .resizeAspect
+            spriteLayer.magnificationFilter = .nearest
+            spriteLayer.minificationFilter = .nearest
+            spriteLayer.frame = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
+            contentLayer = spriteLayer
+            updateSpriteFrame(elapsed: 0, walking: false)
         }
-
-        let asset = AVAsset(url: videoURL)
-        queuePlayer = AVQueuePlayer()
-        looper = AVPlayerLooper(player: queuePlayer, templateItem: AVPlayerItem(asset: asset))
-
-        playerLayer = AVPlayerLayer(player: queuePlayer)
-        playerLayer.videoGravity = .resizeAspect
-        playerLayer.backgroundColor = NSColor.clear.cgColor
-        playerLayer.frame = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
 
         let screen = NSScreen.main!
         let dockTopY = screen.visibleFrame.origin.y
@@ -103,7 +181,7 @@ class WalkerCharacter {
         hostView.character = self
         hostView.wantsLayer = true
         hostView.layer?.backgroundColor = NSColor.clear.cgColor
-        hostView.layer?.addSublayer(playerLayer)
+        hostView.layer?.addSublayer(contentLayer)
 
         window.contentView = hostView
         window.orderFrontRegardless()
@@ -118,7 +196,7 @@ class WalkerCharacter {
                 window.orderFrontRegardless()
             }
         } else {
-            queuePlayer.pause()
+            queuePlayer?.pause()
             window.orderOut(nil)
             popoverWindow?.orderOut(nil)
             thinkingBubbleWindow?.orderOut(nil)
@@ -132,7 +210,7 @@ class WalkerCharacter {
         wasPopoverVisibleBeforeEnvironmentHide = popoverWindow?.isVisible ?? false
         wasBubbleVisibleBeforeEnvironmentHide = thinkingBubbleWindow?.isVisible ?? false
 
-        queuePlayer.pause()
+        queuePlayer?.pause()
         window.orderOut(nil)
         popoverWindow?.orderOut(nil)
         thinkingBubbleWindow?.orderOut(nil)
@@ -145,6 +223,7 @@ class WalkerCharacter {
         environmentHiddenAt = nil
         walkStartTime += hiddenDuration
         pauseEndTime += hiddenDuration
+        pauseStartTime += hiddenDuration
         completionBubbleExpiry += hiddenDuration
         lastPhraseUpdate += hiddenDuration
 
@@ -152,7 +231,8 @@ class WalkerCharacter {
 
         window.orderFrontRegardless()
         if isWalking {
-            queuePlayer.play()
+            queuePlayer?.play()
+            updateSpriteFrame(elapsed: CACurrentMediaTime() - walkStartTime, walking: true)
         }
 
         if isIdleForPopover && wasPopoverVisibleBeforeEnvironmentHide {
@@ -190,8 +270,10 @@ class WalkerCharacter {
         isIdleForPopover = true
         isWalking = false
         isPaused = true
-        queuePlayer.pause()
-        queuePlayer.seek(to: .zero)
+        pauseStartTime = CACurrentMediaTime()
+        queuePlayer?.pause()
+        queuePlayer?.seek(to: .zero)
+        updateSpriteFrame(elapsed: 0, walking: false)
 
         if popoverWindow == nil {
             createPopoverWindow()
@@ -201,13 +283,13 @@ class WalkerCharacter {
         terminalView?.inputField.isEditable = false
         terminalView?.inputField.placeholderString = ""
         let welcome = """
-        hey! we're bruce and jazz — your lil dock agents.
+        hey! i'm your lil dock cat.
 
-        click either of us to open a Claude AI chat. we'll walk around while you work and let you know when Claude's thinking.
+        click me to open an AI chat. i'll walk around while you work and let you know when your agent is thinking.
 
         check the menu bar icon (top right) for themes, sounds, and more options.
 
-        click anywhere outside to dismiss, then click us again to start chatting.
+        click anywhere outside to dismiss, then click me again to start chatting.
         """
         terminalView?.appendStreamingText(welcome)
         terminalView?.endStreaming()
@@ -234,8 +316,10 @@ class WalkerCharacter {
         isIdleForPopover = false
         isOnboarding = false
         isPaused = true
-        pauseEndTime = CACurrentMediaTime() + Double.random(in: 1.0...3.0)
-        queuePlayer.seek(to: .zero)
+        pauseStartTime = CACurrentMediaTime()
+        pauseEndTime = pauseStartTime + Double.random(in: 1.0...3.0)
+        queuePlayer?.seek(to: .zero)
+        updateSpriteFrame(elapsed: 0, walking: false)
         controller?.completeOnboarding()
     }
 
@@ -250,8 +334,10 @@ class WalkerCharacter {
         isIdleForPopover = true
         isWalking = false
         isPaused = true
-        queuePlayer.pause()
-        queuePlayer.seek(to: .zero)
+        pauseStartTime = CACurrentMediaTime()
+        queuePlayer?.pause()
+        queuePlayer?.seek(to: .zero)
+        updateSpriteFrame(elapsed: 0, walking: false)
 
         // Always clear any bubble (thinking or completion) when popover opens
         showingCompletion = false
@@ -346,6 +432,7 @@ class WalkerCharacter {
         let t = resolvedTheme
         let popoverWidth: CGFloat = 420
         let popoverHeight: CGFloat = 310
+        let titleBarHeight: CGFloat = t.usesPixelChrome ? 32 : 28
 
         let win = KeyableWindow(
             contentRect: CGRect(x: 0, y: 0, width: popoverWidth, height: popoverHeight),
@@ -355,7 +442,7 @@ class WalkerCharacter {
         )
         win.isOpaque = false
         win.backgroundColor = .clear
-        win.hasShadow = true
+        win.hasShadow = !t.usesPixelChrome
         win.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 10)
         win.collectionBehavior = [.moveToActiveSpace, .stationary]
         let brightness = t.popoverBg.redComponent * 0.299 + t.popoverBg.greenComponent * 0.587 + t.popoverBg.blueComponent * 0.114
@@ -370,7 +457,17 @@ class WalkerCharacter {
         container.layer?.borderColor = t.popoverBorder.cgColor
         container.autoresizingMask = [.width, .height]
 
-        let titleBar = NSView(frame: NSRect(x: 0, y: popoverHeight - 28, width: popoverWidth, height: 28))
+        if t.usesPixelChrome {
+            let innerBorder = NSView(frame: NSRect(x: 6, y: 6, width: popoverWidth - 12, height: popoverHeight - 12))
+            innerBorder.wantsLayer = true
+            innerBorder.layer?.backgroundColor = NSColor.clear.cgColor
+            innerBorder.layer?.borderWidth = 1
+            innerBorder.layer?.borderColor = t.separatorColor.cgColor
+            innerBorder.autoresizingMask = [.width, .height]
+            container.addSubview(innerBorder)
+        }
+
+        let titleBar = NSView(frame: NSRect(x: 0, y: popoverHeight - titleBarHeight, width: popoverWidth, height: titleBarHeight))
         titleBar.wantsLayer = true
         titleBar.layer?.backgroundColor = t.titleBarBg.cgColor
         container.addSubview(titleBar)
@@ -378,26 +475,32 @@ class WalkerCharacter {
         let titleLabel = NSTextField(labelWithString: t.titleString)
         titleLabel.font = t.titleFont
         titleLabel.textColor = t.titleText
-        titleLabel.frame = NSRect(x: 12, y: 6, width: popoverWidth - 80, height: 16)
+        titleLabel.frame = NSRect(x: 12, y: t.usesPixelChrome ? 8 : 6, width: popoverWidth - (t.usesPixelChrome ? 112 : 80), height: 16)
         titleBar.addSubview(titleLabel)
 
-        // Copy button in title bar (icon only)
-        let copyBtn = NSButton(frame: NSRect(x: popoverWidth - 28, y: 5, width: 16, height: 16))
-        copyBtn.image = NSImage(systemSymbolName: "square.on.square", accessibilityDescription: "Copy")
-        copyBtn.imageScaling = .scaleProportionallyDown
-        copyBtn.bezelStyle = .inline
-        copyBtn.isBordered = false
-        copyBtn.contentTintColor = t.titleText.withAlphaComponent(0.75)
+        let copyBtn = NSButton(frame: NSRect(x: popoverWidth - (t.usesPixelChrome ? 68 : 28), y: 5, width: t.usesPixelChrome ? 56 : 16, height: t.usesPixelChrome ? 22 : 16))
+        if t.usesPixelChrome {
+            copyBtn.title = "COPY"
+            copyBtn.font = t.bubbleFont
+            copyBtn.bezelStyle = .shadowlessSquare
+            copyBtn.isBordered = true
+        } else {
+            copyBtn.image = NSImage(systemSymbolName: "square.on.square", accessibilityDescription: "Copy")
+            copyBtn.imageScaling = .scaleProportionallyDown
+            copyBtn.bezelStyle = .inline
+            copyBtn.isBordered = false
+            copyBtn.contentTintColor = t.titleText.withAlphaComponent(0.75)
+        }
         copyBtn.target = self
         copyBtn.action = #selector(copyLastResponseFromButton)
         titleBar.addSubview(copyBtn)
 
-        let sep = NSView(frame: NSRect(x: 0, y: popoverHeight - 29, width: popoverWidth, height: 1))
+        let sep = NSView(frame: NSRect(x: 0, y: popoverHeight - titleBarHeight - 1, width: popoverWidth, height: 1))
         sep.wantsLayer = true
         sep.layer?.backgroundColor = t.separatorColor.cgColor
         container.addSubview(sep)
 
-        let terminal = TerminalView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: popoverHeight - 29))
+        let terminal = TerminalView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: popoverHeight - titleBarHeight - 1))
         terminal.characterColor = characterColor
         terminal.themeOverride = themeOverride
         terminal.autoresizingMask = [.width, .height]
@@ -637,7 +740,7 @@ class WalkerCharacter {
         )
         win.isOpaque = false
         win.backgroundColor = .clear
-        win.hasShadow = true
+        win.hasShadow = !t.usesPixelChrome
         win.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 5)
         win.ignoresMouseEvents = true
         win.collectionBehavior = [.moveToActiveSpace, .stationary]
@@ -699,16 +802,25 @@ class WalkerCharacter {
     func startWalk() {
         isPaused = false
         isWalking = true
+        pauseStartTime = 0
         playCount = 0
         walkStartTime = CACurrentMediaTime()
+        runWarmupUntil = 0
+
+        let wasGoingRight = previousDirectionRight
 
         if positionProgress > 0.85 {
             goingRight = false
         } else if positionProgress < 0.15 {
             goingRight = true
         } else {
-            goingRight = Bool.random()
+            // Keep direction most of the time to avoid jittery back-and-forth turns.
+            let keepDirection = Double.random(in: 0...1) < 0.72
+            goingRight = keepDirection ? previousDirectionRight : !previousDirectionRight
         }
+
+        previousDirectionRight = goingRight
+        runWarmupUntil = walkStartTime + (wasGoingRight == goingRight ? 0.08 : 0.18)
 
         walkStartPos = positionProgress
         // Walk a fixed pixel distance (~200-325px) regardless of screen width.
@@ -739,28 +851,37 @@ class WalkerCharacter {
         }
 
         updateFlip()
-        queuePlayer.seek(to: .zero)
-        queuePlayer.play()
+        queuePlayer?.seek(to: .zero)
+        queuePlayer?.play()
+        updateSpriteFrame(elapsed: 0, walking: true)
     }
 
     func enterPause() {
         isWalking = false
         isPaused = true
-        queuePlayer.pause()
-        queuePlayer.seek(to: .zero)
+        pauseStartTime = CACurrentMediaTime()
+        runWarmupUntil = 0
+        queuePlayer?.pause()
+        queuePlayer?.seek(to: .zero)
+        updateSpriteFrame(elapsed: 0, walking: false)
         let delay = Double.random(in: 5.0...12.0)
-        pauseEndTime = CACurrentMediaTime() + delay
+        pauseEndTime = pauseStartTime + delay
     }
 
     func updateFlip() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if goingRight {
-            playerLayer.transform = CATransform3DIdentity
+        if let playerLayer {
+            if goingRight {
+                playerLayer.transform = CATransform3DIdentity
+            } else {
+                playerLayer.transform = CATransform3DMakeScale(-1, 1, 1)
+            }
+            playerLayer.frame = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
         } else {
-            playerLayer.transform = CATransform3DMakeScale(-1, 1, 1)
+            spriteLayer?.frame = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
+            updateSpriteFrame(elapsed: CACurrentMediaTime() - walkStartTime, walking: isWalking)
         }
-        playerLayer.frame = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
         CATransaction.commit()
     }
 
@@ -803,6 +924,8 @@ class WalkerCharacter {
             let bottomPadding = displayHeight * 0.15
             let y = dockTopY - bottomPadding + yOffset
             window.setFrameOrigin(NSPoint(x: x, y: y))
+            let pausedElapsed = pauseStartTime > 0 ? CACurrentMediaTime() - pauseStartTime : 0
+            updateSpriteFrame(elapsed: pausedElapsed, walking: false)
             updatePopoverPosition()
             updateThinkingBubble()
             return
@@ -819,17 +942,19 @@ class WalkerCharacter {
                 let bottomPadding = displayHeight * 0.15
                 let y = dockTopY - bottomPadding + yOffset
                 window.setFrameOrigin(NSPoint(x: x, y: y))
+                let pausedElapsed = pauseStartTime > 0 ? now - pauseStartTime : 0
+                updateSpriteFrame(elapsed: pausedElapsed, walking: false)
                 return
             }
         }
 
         if isWalking {
             let elapsed = now - walkStartTime
-            let videoTime = min(elapsed, videoDuration)
+            let videoTime = min(elapsed, walkDuration)
             let travelDistance = currentTravelDistance
 
             // Interpolate in pixel space for consistent speed across screen changes
-            let walkNorm = elapsed >= videoDuration ? 1.0 : movementPosition(at: videoTime)
+            let walkNorm = elapsed >= walkDuration ? 1.0 : movementPosition(at: videoTime)
             let currentPixel = walkStartPixel + (walkEndPixel - walkStartPixel) * walkNorm
 
             // Convert pixel position back to progress for the current screen
@@ -837,7 +962,7 @@ class WalkerCharacter {
                 positionProgress = min(max(currentPixel / travelDistance, 0), 1)
             }
 
-            if elapsed >= videoDuration {
+            if elapsed >= walkDuration {
                 walkEndPos = positionProgress
                 enterPause()
                 return
@@ -847,8 +972,63 @@ class WalkerCharacter {
             let bottomPadding = displayHeight * 0.15
             let y = dockTopY - bottomPadding + yOffset
             window.setFrameOrigin(NSPoint(x: x, y: y))
+            updateSpriteFrame(elapsed: elapsed, walking: true)
         }
 
         updateThinkingBubble()
+    }
+
+    private func loadSpriteFrames(named names: [String]) -> [CGImage] {
+        names.compactMap { frameName in
+            guard let url = Bundle.main.url(forResource: frameName, withExtension: "png"),
+                  let image = NSImage(contentsOf: url),
+                  let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                return nil
+            }
+            return cgImage
+        }
+    }
+
+    private func updateSpriteFrame(elapsed: CFTimeInterval, walking: Bool) {
+        guard let spriteLayer else { return }
+
+        let now = CACurrentMediaTime()
+        let animationElapsed = now - spriteClockStart
+
+        let frames: [CGImage]
+        let frameDuration: CFTimeInterval
+        if walking {
+            if now < runWarmupUntil, !spriteSitFrames.isEmpty {
+                frames = spriteSitFrames
+                frameDuration = spriteSitFrameDuration
+            } else {
+                frames = goingRight ? spriteRunRightFrames : spriteRunLeftFrames
+                frameDuration = spriteRunFrameDuration
+            }
+        } else if isPaused,
+                  elapsed >= spriteSleepDelay,
+                  now + 0.5 < pauseEndTime,
+                  !spriteSleepFrames.isEmpty {
+            frames = spriteSleepFrames
+            frameDuration = spriteSleepFrameDuration
+        } else if !spriteSitFrames.isEmpty {
+            frames = spriteSitFrames
+            frameDuration = spriteSitFrameDuration
+        } else {
+            frames = goingRight ? spriteRunRightFrames : spriteRunLeftFrames
+            frameDuration = spriteRunFrameDuration
+        }
+
+        guard !frames.isEmpty else { return }
+
+        let frame: CGImage
+        if frames.count > 1 {
+            let index = Int(animationElapsed / max(frameDuration, 0.01)) % frames.count
+            frame = frames[index]
+        } else {
+            frame = frames[0]
+        }
+
+        spriteLayer.contents = frame
     }
 }

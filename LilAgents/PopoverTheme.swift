@@ -32,7 +32,38 @@ struct PopoverTheme {
     let bubbleFont: NSFont
     let bubbleCornerRadius: CGFloat
 
+    var usesPixelChrome: Bool { name == "Pixel" }
+
     // MARK: - Presets
+
+    static let pixelPet = PopoverTheme(
+        name: "Pixel",
+        popoverBg: NSColor(red: 0.96, green: 0.94, blue: 0.86, alpha: 0.99),
+        popoverBorder: NSColor(red: 0.14, green: 0.12, blue: 0.09, alpha: 1.0),
+        popoverBorderWidth: 3,
+        popoverCornerRadius: 0,
+        titleBarBg: NSColor(red: 0.82, green: 0.76, blue: 0.62, alpha: 1.0),
+        titleText: NSColor(red: 0.14, green: 0.12, blue: 0.09, alpha: 1.0),
+        titleFont: NSFont(name: "Monaco", size: 11) ?? .monospacedSystemFont(ofSize: 11, weight: .bold),
+        titleFormat: .uppercase,
+        separatorColor: NSColor(red: 0.14, green: 0.12, blue: 0.09, alpha: 1.0),
+        font: NSFont(name: "Monaco", size: 11) ?? .monospacedSystemFont(ofSize: 11, weight: .regular),
+        fontBold: NSFont(name: "Monaco", size: 11) ?? .monospacedSystemFont(ofSize: 11, weight: .bold),
+        textPrimary: NSColor(red: 0.12, green: 0.11, blue: 0.08, alpha: 1.0),
+        textDim: NSColor(red: 0.36, green: 0.33, blue: 0.27, alpha: 1.0),
+        accentColor: NSColor(red: 0.72, green: 0.36, blue: 0.12, alpha: 1.0),
+        errorColor: NSColor(red: 0.72, green: 0.19, blue: 0.14, alpha: 1.0),
+        successColor: NSColor(red: 0.25, green: 0.45, blue: 0.18, alpha: 1.0),
+        inputBg: NSColor(red: 0.90, green: 0.88, blue: 0.80, alpha: 1.0),
+        inputCornerRadius: 0,
+        bubbleBg: NSColor(red: 0.96, green: 0.94, blue: 0.86, alpha: 0.98),
+        bubbleBorder: NSColor(red: 0.14, green: 0.12, blue: 0.09, alpha: 1.0),
+        bubbleText: NSColor(red: 0.26, green: 0.23, blue: 0.18, alpha: 1.0),
+        bubbleCompletionBorder: NSColor(red: 0.25, green: 0.45, blue: 0.18, alpha: 1.0),
+        bubbleCompletionText: NSColor(red: 0.20, green: 0.36, blue: 0.14, alpha: 1.0),
+        bubbleFont: NSFont(name: "Monaco", size: 10) ?? .monospacedSystemFont(ofSize: 10, weight: .medium),
+        bubbleCornerRadius: 0
+    )
 
     static let teenageEngineering = PopoverTheme(
         name: "Midnight",
@@ -150,7 +181,7 @@ struct PopoverTheme {
         bubbleCornerRadius: 8
     )
 
-    static let allThemes: [PopoverTheme] = [.playful, .teenageEngineering, .wii, .iPod]
+    static let allThemes: [PopoverTheme] = [.pixelPet, .playful, .teenageEngineering, .wii, .iPod]
 
     private static let themeKey = "selectedThemeName"
 
@@ -160,7 +191,7 @@ struct PopoverTheme {
                let match = allThemes.first(where: { $0.name == saved }) {
                 return match
             }
-            return .playful
+            return .pixelPet
         }
         set {
             UserDefaults.standard.set(newValue.name, forKey: themeKey)
@@ -198,7 +229,7 @@ struct PopoverTheme {
 
     func withCustomFont() -> PopoverTheme {
         // Midnight uses its own mono font — don't override
-        guard name != "Midnight" else { return self }
+        guard name != "Midnight", name != "Pixel" else { return self }
         guard let fontName = PopoverTheme.customFontName,
               let baseFont = NSFont(name: fontName, size: PopoverTheme.customFontSize) else { return self }
         let boldFont = NSFontManager.shared.convert(baseFont, toHaveTrait: .boldFontMask)

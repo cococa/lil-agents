@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import Sparkle
 
 @main
 struct LilAgentsApp: App {
@@ -14,7 +13,6 @@ struct LilAgentsApp: App {
 class AppDelegate: NSObject, NSApplicationDelegate {
     var controller: LilAgentsController?
     var statusItem: NSStatusItem?
-    let updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -37,13 +35,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
 
-        let char1Item = NSMenuItem(title: "Bruce", action: #selector(toggleChar1), keyEquivalent: "1")
+        let char1Item = NSMenuItem(title: "Cat", action: #selector(toggleChar1), keyEquivalent: "1")
         char1Item.state = .on
         menu.addItem(char1Item)
-
-        let char2Item = NSMenuItem(title: "Jazz", action: #selector(toggleChar2), keyEquivalent: "2")
-        char2Item.state = .on
-        menu.addItem(char2Item)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -60,6 +54,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             item.state = provider == AgentProvider.current ? .on : .off
             providerMenu.addItem(item)
         }
+        providerMenu.addItem(NSMenuItem.separator())
+        let setKeyItem = NSMenuItem(title: "Set DeepSeek API Key...", action: #selector(setDeepSeekAPIKey), keyEquivalent: "")
+        providerMenu.addItem(setKeyItem)
         providerItem.submenu = providerMenu
         menu.addItem(providerItem)
 
@@ -93,12 +90,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         displayItem.submenu = displayMenu
         menu.addItem(displayItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
-        updateItem.target = updaterController
-        menu.addItem(updateItem)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -167,6 +158,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             char.terminalView = nil
             char.thinkingBubbleWindow?.orderOut(nil)
             char.thinkingBubbleWindow = nil
+        }
+    }
+
+    @objc func setDeepSeekAPIKey() {
+        let alert = NSAlert()
+        alert.messageText = "DeepSeek API Key"
+        alert.informativeText = "Paste your DeepSeek API key. It will be stored in UserDefaults for this app."
+        alert.alertStyle = .informational
+
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
+        field.placeholderString = "sk-..."
+        field.stringValue = UserDefaults.standard.string(forKey: DeepSeekSession.apiKeyDefaultsKey) ?? ""
+        alert.accessoryView = field
+
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let response = alert.runModal()
+        guard response == .alertFirstButtonReturn else { return }
+
+        let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty {
+            UserDefaults.standard.removeObject(forKey: DeepSeekSession.apiKeyDefaultsKey)
+        } else {
+            UserDefaults.standard.set(value, forKey: DeepSeekSession.apiKeyDefaultsKey)
+        }
+
+        controller?.characters.forEach { char in
+            char.session?.terminate()
+            char.session = nil
+            if char.isIdleForPopover {
+                char.closePopover()
+            }
         }
     }
 

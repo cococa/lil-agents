@@ -3,14 +3,14 @@ import Foundation
 // MARK: - Provider
 
 enum AgentProvider: String, CaseIterable {
-    case claude, codex, copilot, gemini
+    case deepseek
 
     private static let defaultsKey = "selectedProvider"
 
     static var current: AgentProvider {
         get {
-            let raw = UserDefaults.standard.string(forKey: defaultsKey) ?? "claude"
-            return AgentProvider(rawValue: raw) ?? .claude
+            let raw = UserDefaults.standard.string(forKey: defaultsKey) ?? "deepseek"
+            return AgentProvider(rawValue: raw) ?? .deepseek
         }
         set {
             UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
@@ -19,10 +19,7 @@ enum AgentProvider: String, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .claude:  return "Claude"
-        case .codex:   return "Codex"
-        case .copilot: return "Copilot"
-        case .gemini:  return "Gemini"
+        case .deepseek: return "DeepSeek"
         }
     }
 
@@ -41,23 +38,14 @@ enum AgentProvider: String, CaseIterable {
 
     var installInstructions: String {
         switch self {
-        case .claude:
-            return "To install, run this in Terminal:\n  curl -fsSL https://claude.ai/install.sh | sh\n\nOr download from https://claude.ai/download"
-        case .codex:
-            return "To install, run this in Terminal:\n  npm install -g @openai/codex"
-        case .copilot:
-            return "To install, run this in Terminal:\n  brew install copilot-cli\n\nOr: npm install -g @github/copilot-cli"
-        case .gemini:
-            return "To install, run this in Terminal:\n  npm install -g @google/gemini-cli\n\nThen authenticate:\n  gemini auth"
+        case .deepseek:
+            return "Set your DeepSeek API key in app settings (Provider -> Set DeepSeek API Key...).\n\nYou can also use env vars:\n  export DEEPSEEK_API_KEY=your_api_key\n  export DEEPSEEK_MODEL=deepseek-chat"
         }
     }
 
     func createSession() -> any AgentSession {
         switch self {
-        case .claude:  return ClaudeSession()
-        case .codex:   return CodexSession()
-        case .copilot: return CopilotSession()
-        case .gemini:  return GeminiSession()
+        case .deepseek: return DeepSeekSession()
         }
     }
 }

@@ -8,38 +8,30 @@ class LilAgentsController {
     private static let onboardingKey = "hasCompletedOnboarding"
     private var isHiddenForEnvironment = false
 
+    private let catSprite = SpriteAnimation(
+        runRightFrameNames: ["cat-right-1", "cat-right-2"],
+        runLeftFrameNames: ["cat-left-1", "cat-left-2"],
+        sitFrameNames: ["cat-sit-1", "cat-sit-2"],
+        sleepFrameNames: ["cat-sleep-1", "cat-sleep-2"],
+        canvasSize: CGSize(width: 64, height: 64),
+        displayHeight: 57.6,
+        runFrameDuration: 0.3,
+        sitFrameDuration: 0.35,
+        sleepFrameDuration: 0.6,
+        sleepDelay: 3.5
+    )
+
     func start() {
-        let char1 = WalkerCharacter(videoName: "walk-bruce-01")
-        char1.accelStart = 3.0
-        char1.fullSpeedStart = 3.75
-        char1.decelStart = 8.0
-        char1.walkStop = 8.5
-        char1.walkAmountRange = 0.4...0.65
+        let cat = WalkerCharacter(sprite: catSprite)
+        cat.walkAmountRange = 0.35...0.6
+        cat.yOffset = -2
+        cat.characterColor = NSColor.white
+        cat.flipXOffset = 0
+        cat.positionProgress = 0.5
+        cat.pauseEndTime = CACurrentMediaTime() + Double.random(in: 0.5...2.0)
+        cat.setup()
 
-        let char2 = WalkerCharacter(videoName: "walk-jazz-01")
-        char2.accelStart = 3.9
-        char2.fullSpeedStart = 4.5
-        char2.decelStart = 8.0
-        char2.walkStop = 8.75
-        char2.walkAmountRange = 0.35...0.6
-        char1.yOffset = -3
-        char2.yOffset = -7
-        char1.characterColor = NSColor(red: 0.4, green: 0.72, blue: 0.55, alpha: 1.0)
-        char2.characterColor = NSColor(red: 1.0, green: 0.4, blue: 0.0, alpha: 1.0)
-
-        char1.flipXOffset = 0
-        char2.flipXOffset = -9
-
-        char1.positionProgress = 0.3
-        char2.positionProgress = 0.7
-
-        char1.pauseEndTime = CACurrentMediaTime() + Double.random(in: 0.5...2.0)
-        char2.pauseEndTime = CACurrentMediaTime() + Double.random(in: 8.0...14.0)
-
-        char1.setup()
-        char2.setup()
-
-        characters = [char1, char2]
+        characters = [cat]
         characters.forEach { $0.controller = self }
 
         setupDebugLine()
